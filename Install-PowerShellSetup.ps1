@@ -11,7 +11,12 @@
     - Prerequisites (winget, git, Oh My Posh, Terminal-Icons, PSReadLine)
 
 .PARAMETER GitHubUser
-    GitHub username where the repositories are hosted.
+
+.PARAMETER GitUserName
+    Value for git config --global user.name. Prompted if omitted.
+
+.PARAMETER GitUserEmail
+    Value for git config --global user.email. Prompted if omitted.
 
 .PARAMETER ProfileRepo
     Name of the PowerShellProfile repository (default: PowerShellProfile)
@@ -30,8 +35,11 @@
 [CmdletBinding()]
 param(
     [Parameter()]
-    [string]$GitHubUser = "PostWarTacos",
-    
+    [string]$GitHubUser = "",
+
+    [Parameter()]
+    [string]$GitUserEmail = "",    
+
     [Parameter()]
     [string]$ProfileRepo = "PowerShellProfile",
     
@@ -40,10 +48,7 @@ param(
     
     [Parameter()]
     [string]$Branch = "main",
-    
-    [Parameter()]
-    [string]$GitUserEmail = "postwartacos@gmail.com",
-    
+      
     [Parameter()]
     [string]$TempScriptPath = ""
 )
@@ -91,8 +96,11 @@ if (-not $isAdmin) {
     }
     
     # Add script parameters to arguments
-    if ($PSBoundParameters.ContainsKey('GitHubUser')) {
-        $arguments += "-GitHubUser", "`"$GitHubUser`""
+    if ($PSBoundParameters.ContainsKey('GitUserName')) {
+        $arguments += "-GitUserName", "`"$GitUserName`""
+    }
+    if ($PSBoundParameters.ContainsKey('GitUserEmail')) {
+        $arguments += "-GitUserEmail", "`"$GitUserEmail`""
     }
     if ($PSBoundParameters.ContainsKey('ProfileRepo')) {
         $arguments += "-ProfileRepo", "`"$ProfileRepo`""
@@ -102,9 +110,6 @@ if (-not $isAdmin) {
     }
     if ($PSBoundParameters.ContainsKey('Branch')) {
         $arguments += "-Branch", "`"$Branch`""
-    }
-    if ($PSBoundParameters.ContainsKey('GitUserEmail')) {
-        $arguments += "-GitUserEmail", "`"$GitUserEmail`""
     }
     
     # Determine which PowerShell to use
@@ -333,9 +338,25 @@ Write-Host
 Write-Host "[*] Configuring git identity..." -ForegroundColor Cyan
 if (Get-Command git -ErrorAction SilentlyContinue) {
     try {
-        git config --global user.name "$GitHubUser"
-        git config --global user.email "$GitUserEmail"
-        Write-Host "[+] Set git user.name to '$GitHubUser' and user.email to '$GitUserEmail'" -ForegroundColor Green
+        if ([string]::IsNullOrWhiteSpace($GitUserName)) {
+            $existingName = (& git config --global user.name 2>$null)
+            $hint = if ($existingName) { " [$existingName]" } else { "" }
+            do {
+                $GitUserName = Read-Host "Enter your git user.name$hint"
+                if ([string]::IsNullOrWhiteSpace($GitUserName)) { $GitUserName = $existingName }
+            } while ([string]::IsNullOrWhiteSpace($GitUserName))
+        }
+        if ([string]::IsNullOrWhiteSpace($GitUserEmail)) {
+            $existingEmail = (& git config --global user.email 2>$null)
+            $hint = if ($existingEmail) { " [$existingEmail]" } else { "" }
+            do {
+                $GitUserEmail = Read-Host "Enter your git user.email$hint"
+                if ([string]::IsNullOrWhiteSpace($GitUserEmail)) { $GitUserEmail = $existingEmail }
+            } while ([string]::IsNullOrWhiteSpace($GitUserEmail) -or $GitUserEmail -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$')
+        }
+        Invoke-Native git @('config', '--global', 'user.name', $GitUserName)
+        Invoke-Native git @('config', '--global', 'user.email', $GitUserEmail)
+        Write-Host "[+] Set git user.name to '$GitUserName' and user.email to '$GitUserEmail'" -ForegroundColor Green
     } catch {
         Write-Host "[!] Could not configure git identity: $_" -ForegroundColor Yellow
     }
