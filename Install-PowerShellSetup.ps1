@@ -361,17 +361,15 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
     try {
         if ([string]::IsNullOrWhiteSpace($GitUserName)) {
             $existingName = (& git config --global user.name 2>$null)
-            $hint = if ($existingName) { " [$existingName]" } else { "" }
             do {
-                $GitUserName = Read-Host "Enter your git user.name$hint"
+                $GitUserName = Read-Host "Enter your git user.name"
                 if ([string]::IsNullOrWhiteSpace($GitUserName)) { $GitUserName = $existingName }
             } while ([string]::IsNullOrWhiteSpace($GitUserName))
         }
         if ([string]::IsNullOrWhiteSpace($GitUserEmail)) {
             $existingEmail = (& git config --global user.email 2>$null)
-            $hint = if ($existingEmail) { " [$existingEmail]" } else { "" }
             do {
-                $GitUserEmail = Read-Host "Enter your git user.email$hint"
+                $GitUserEmail = Read-Host "Enter your git user.email"
                 if ([string]::IsNullOrWhiteSpace($GitUserEmail)) { $GitUserEmail = $existingEmail }
             } while ([string]::IsNullOrWhiteSpace($GitUserEmail) -or $GitUserEmail -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$')
         }
