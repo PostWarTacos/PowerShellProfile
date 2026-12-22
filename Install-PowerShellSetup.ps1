@@ -10,7 +10,12 @@
     - Custom PowerShell modules
     - Prerequisites (winget, git, Oh My Posh, Terminal-Icons, PSReadLine)
 
-.PARAMETER GitHubUser
+    The git identity (user.name and user.email) is not hardcoded. The script prompts
+    for both unless they are supplied as parameters.
+
+.PARAMETER RepoOwner
+    GitHub account that owns the repositories (default: PostWarTacos).
+    Alias: GitHubUser
 
 .PARAMETER GitUserName
     Value for git config --global user.name. Prompted if omitted.
@@ -24,8 +29,17 @@
 .PARAMETER ModulesRepo
     Name of the Powershell-Modules repository (default: Powershell-Modules)
 
+.PARAMETER Branch
+    Branch to check out for the profile and modules repositories (default: main)
+
+.PARAMETER TempScriptPath
+    Internal use. Path of the temporary script copy created during elevation, removed on completion.
+
 .EXAMPLE
-    irm https://raw.githubusercontent.com/USERNAME/PowerShellProfile/main/Install-PowerShellSetup.ps1 | iex
+    irm https://raw.githubusercontent.com/PostWarTacos/PowerShellProfile/main/Install-PowerShellSetup.ps1 | iex
+
+.EXAMPLE
+    .\Install-PowerShellSetup.ps1 -GitUserName "Jane Doe" -GitUserEmail "jane@example.com"
 
 .NOTES
     Author: PostWarTacos
@@ -35,10 +49,14 @@
 [CmdletBinding()]
 param(
     [Parameter()]
-    [string]$GitHubUser = "",
+    [Alias('GitHubUser')]
+    [string]$RepoOwner = "PostWarTacos",
 
     [Parameter()]
-    [string]$GitUserEmail = "",    
+    [string]$GitUserName = "",
+
+    [Parameter()]
+    [string]$GitUserEmail = "",
 
     [Parameter()]
     [string]$ProfileRepo = "PowerShellProfile",
@@ -96,6 +114,9 @@ if (-not $isAdmin) {
     }
     
     # Add script parameters to arguments
+    if ($PSBoundParameters.ContainsKey('RepoOwner')) {
+        $arguments += "-RepoOwner", "`"$RepoOwner`""
+    }
     if ($PSBoundParameters.ContainsKey('GitUserName')) {
         $arguments += "-GitUserName", "`"$GitUserName`""
     }
@@ -376,7 +397,7 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
 
 # Clone or update the VS Code workspace repo. The profile and modules repos are submodules inside it.
 Write-Host "  Syncing $metaRepo (private repo: a GitHub sign-in window may open)..." -ForegroundColor Gray
-$metaRepoUrl = "https://github.com/$GitHubUser/$metaRepo.git"
+$metaRepoUrl = "https://github.com/$RepoOwner/$metaRepo.git"
 Push-Location $codingPath
 try {
     Invoke-Native git @('ls-remote', $metaRepoUrl, 'HEAD')
@@ -406,7 +427,7 @@ try {
 Pop-Location
 
 # Clone PowerShell Profile
-$profileRepoUrl = "https://github.com/$GitHubUser/$ProfileRepo.git"
+$profileRepoUrl = "https://github.com/$RepoOwner/$ProfileRepo.git"
 if (Test-Path (Join-Path $mainProfileRepoPath '.git')) {
     Write-Host "  Updating PowerShell Profile..." -ForegroundColor Gray
     Push-Location $mainProfileRepoPath
@@ -433,7 +454,7 @@ if (Test-Path (Join-Path $mainProfileRepoPath '.git')) {
 }
 
 # Clone PowerShell Modules
-$modulesRepoUrl = "https://github.com/$GitHubUser/$ModulesRepo.git"
+$modulesRepoUrl = "https://github.com/$RepoOwner/$ModulesRepo.git"
 if (Test-Path (Join-Path $modulesPath '.git')) {
     Write-Host "  Updating PowerShell Modules..." -ForegroundColor Gray
     Push-Location $modulesPath
