@@ -225,70 +225,61 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Uninstallation
 
-To remove the installation:
+To remove the installation, run the following block in PowerShell. The Sysinternals Suite section requires Administrator.
 
-1. Remove profile reference
-   ```powershell
-   # Clear the profile files for the current user
-   Write-Host "Clearing profiles for: $env:USERNAME" -ForegroundColor Cyan
-   $profiles = @($PROFILE.AllUsersAllHosts, $PROFILE.AllUsersCurrentHost, $PROFILE.CurrentUserAllHosts, $PROFILE.CurrentUserCurrentHost)
-   foreach ($profilePath in $profiles) {
-      Write-Host "Checking: $profilePath" -ForegroundColor Yellow
-      if (Test-Path $profilePath) {
-         Set-Content -Path $profilePath -Value "" -Force
-         Write-Host "Cleared: $profilePath" -ForegroundColor Green
-      } else {
-         Write-Host "Not found: $profilePath" -ForegroundColor Gray
-      }
-   }
+```powershell
+# 1. Remove profile reference
+# Clear the profile files for the current user
+Write-Host "Clearing profiles for: $env:USERNAME" -ForegroundColor Cyan
+$profiles = @($PROFILE.AllUsersAllHosts, $PROFILE.AllUsersCurrentHost, $PROFILE.CurrentUserAllHosts, $PROFILE.CurrentUserCurrentHost)
+foreach ($profilePath in $profiles) {
+    Write-Host "Checking: $profilePath" -ForegroundColor Yellow
+    if (Test-Path $profilePath) {
+        Set-Content -Path $profilePath -Value "" -Force
+        Write-Host "Cleared: $profilePath" -ForegroundColor Green
+    } else {
+        Write-Host "Not found: $profilePath" -ForegroundColor Gray
+    }
+}
 
-   # Also clear any PowerShell 5.1 profiles
-   $ps51Profiles = @(
-      "$HOME\Documents\WindowsPowerShell\profile.ps1",
-      "$HOME\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1"
-   )
-   foreach ($profilePath in $ps51Profiles) {
-      Write-Host "Checking PS 5.1: $profilePath" -ForegroundColor Yellow
-      if (Test-Path $profilePath) {
-         Set-Content -Path $profilePath -Value "" -Force
-         Write-Host "Cleared: $profilePath" -ForegroundColor Green
-      }
-   }
-   ```
+# Also clear any PowerShell 5.1 profiles
+$ps51Profiles = @(
+    "$HOME\Documents\WindowsPowerShell\profile.ps1",
+    "$HOME\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1"
+)
+foreach ($profilePath in $ps51Profiles) {
+    Write-Host "Checking PS 5.1: $profilePath" -ForegroundColor Yellow
+    if (Test-Path $profilePath) {
+        Set-Content -Path $profilePath -Value "" -Force
+        Write-Host "Cleared: $profilePath" -ForegroundColor Green
+    }
+}
 
-2. Remove directories:
-   ```powershell
-   Remove-Item "$HOME\Documents\Coding\WorkspaceMeta\PowerShellProfile" -Recurse -Force -ErrorAction SilentlyContinue
-   Remove-Item "$HOME\Documents\Coding\WorkspaceMeta\Powershell-Modules" -Recurse -Force -ErrorAction SilentlyContinue
-   ```
+# 2. Remove directories
+Remove-Item "$HOME\Documents\Coding\WorkspaceMeta\PowerShellProfile" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$HOME\Documents\Coding\WorkspaceMeta\Powershell-Modules" -Recurse -Force -ErrorAction SilentlyContinue
 
-   Remove Sysinternals Suite (requires Administrator):
-   ```powershell
-   Remove-Item "$env:SystemRoot\System32\SysinternalsSuite" -Recurse -Force -ErrorAction SilentlyContinue
-   Remove-Item "$([Environment]::GetFolderPath('Desktop'))\Sysinternals Suite.lnk" -Force -ErrorAction SilentlyContinue
-   $machinePath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::Machine)
-   $newMachinePath = ($machinePath -split ';' | Where-Object { $_ -notlike "*SysinternalsSuite*" }) -join ';'
-   [Environment]::SetEnvironmentVariable("Path", $newMachinePath, [EnvironmentVariableTarget]::Machine)
-   ```
+# 3. Remove Sysinternals Suite (requires Administrator)
+Remove-Item "$env:SystemRoot\System32\SysinternalsSuite" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$([Environment]::GetFolderPath('Desktop'))\Sysinternals Suite.lnk" -Force -ErrorAction SilentlyContinue
+$machinePath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::Machine)
+$newMachinePath = ($machinePath -split ';' | Where-Object { $_ -notlike "*SysinternalsSuite*" }) -join ';'
+[Environment]::SetEnvironmentVariable("Path", $newMachinePath, [EnvironmentVariableTarget]::Machine)
 
-3. Clean up PSModulePath:
-   ```powershell
-   $currentPath = [Environment]::GetEnvironmentVariable("PSModulePath", "User")
-   $newPath = ($currentPath -split ';' | Where-Object { $_ -notlike "*Powershell-Modules*" }) -join ';'
-   [Environment]::SetEnvironmentVariable("PSModulePath", $newPath, "User")
-   ```
+# 4. Clean up PSModulePath
+$currentPath = [Environment]::GetEnvironmentVariable("PSModulePath", "User")
+$newPath = ($currentPath -split ';' | Where-Object { $_ -notlike "*Powershell-Modules*" }) -join ';'
+[Environment]::SetEnvironmentVariable("PSModulePath", $newPath, "User")
 
-4. Reset Windows Terminal to default:
-   ```powershell
-   # Backup current settings (optional)
-   $settingsPath = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"
-   if (Test-Path $settingsPath) {
-      Copy-Item $settingsPath "$settingsPath.backup" -Force
-      Write-Host "Backed up settings to: $settingsPath.backup" -ForegroundColor Yellow
-      Remove-Item $settingsPath -Force
-      Write-Host "Removed Windows Terminal settings. Will regenerate defaults on next launch." -ForegroundColor Green
-   }
-   ```
+# 5. Reset Windows Terminal to default
+# Backup current settings (optional)
+$settingsPath = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"
+if (Test-Path $settingsPath) {
+    Copy-Item $settingsPath "$settingsPath.backup" -Force
+    Write-Host "Backed up settings to: $settingsPath.backup" -ForegroundColor Yellow
+    Remove-Item $settingsPath -Force
+    Write-Host "Removed Windows Terminal settings. Will regenerate defaults on next launch." -ForegroundColor Green
+}
 
-5. Restart PowerShell for changes to take effect
-
+# 6. Restart PowerShell for changes to take effect
+```
