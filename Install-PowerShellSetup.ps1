@@ -146,6 +146,85 @@ Write-Host
 Write-Host "[+] Running with administrator privileges" -ForegroundColor Green
 Write-Host
 
+# ===== Configuration =====
+# Windows PowerShell 5.1: no script-execution prompt on Invoke-WebRequest, no slow progress bar, TLS 1.2
+$PSDefaultParameterValues['Invoke-WebRequest:UseBasicParsing'] = $true
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+$metaRepo           = 'workspace-meta'   # VS Code workspace repo, cloned into WorkspaceMeta
+$metaBranch         = 'main'
+$downloadRetries    = 3
+$sysinternalsUrl    = 'https://download.sysinternals.com/files/SysinternalsSuite.zip'
+$sysinternalsPath   = 'C:\SysInternals'
+$zimmermanPath      = 'C:\Zimmerman'
+$zimmermanScriptUrl = 'https://raw.githubusercontent.com/EricZimmerman/Get-ZimmermanTools/master/Get-ZimmermanTools.ps1'
+$zimmermanNetVer    = 10     # 4 = .NET Framework builds, 10 = .NET 10 builds, 0 = both
+$irToolsPath        = 'C:\Tacos-IR-Tools'
+$irToolsRepo        = 'Tacos-IR-Tools'
+$irToolsBranch      = 'main'
+
+$wingetPackages = @(
+    @{ Id = 'Git.Git';                            Name = 'Git' }
+    @{ Id = 'JanDeDobbeleer.OhMyPosh';            Name = 'Oh My Posh' }
+    @{ Id = 'DEVCOM.JetBrainsMonoNerdFont';       Name = 'JetBrains Mono Nerd Font' }
+    @{ Id = 'Microsoft.DotNet.DesktopRuntime.10'; Name = '.NET 10 Desktop Runtime (Zimmerman tools)' }
+)
+$psGalleryModules = @('PSReadLine', 'Terminal-Icons')
+
+# ===== Helper functions =====
+function Update-SessionPath {
+    # Pick up PATH changes made by installers without restarting the terminal
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+                [Environment]::GetEnvironmentVariable('Path', 'User')
+}
+
+function Invoke-Native {
+    # Runs an exe and throws on a bad exit code. Under 'Stop', PS 5.1 treats redirected stderr as fatal.
+    param([string]$Command, [string[]]$Arguments, [int[]]$OkCodes = @(0))
+    $ErrorActionPreference = 'Continue'
+    $output = & $Command @Arguments 2>&1 | ForEach-Object { "$_" }
+    if ($OkCodes -notcontains $LASTEXITCODE) {
+        throw ("{0} exit code {1} (0x{1:X8}): {2}" -f $Command, $LASTEXITCODE, (($output | Select-Object -Last 3) -join ' '))
+    }
+}
+
+function Install-OrUpdateWinget {
+    param([string]$Id, [string]$Name)
+    # 0x8A15002B = no applicable update, 0x8A150061 = already installed
+    $okCodes = @(0, -1978335189, -1978335135)
+    try {
+        $verb = 'upgrade'
+        try { Invoke-Native winget @('list', '--id', $Id, '-e', '--source', 'winget', '--accept-source-agreements') }
+        catch { $verb = 'install' }
+
+        Write-Host "  Running winget $verb for $Name..." -ForegroundColor Gray
+        Invoke-Native winget @($verb, '--id', $Id, '-e', '--source', 'winget', '--silent',
+            '--accept-package-agreements', '--accept-source-agreements') -OkCodes $okCodes
+        Update-SessionPath
+        Write-Host "[+] $Name is installed and current" -ForegroundColor Green
+    } catch {
+        Write-Host "[!] $Name failed: $_" -ForegroundColor Yellow
+    }
+}
+
+function Install-OrUpdateModule {
+    param([string]$Name)
+    try {
+        $local  = Get-Module -ListAvailable $Name | Sort-Object Version -Descending | Select-Object -First 1
+        $remote = Find-Module -Name $Name -Repository PSGallery
+        if ($local -and $local.Version -ge [version]$remote.Version) {
+            Write-Host "[+] $Name $($local.Version) is current" -ForegroundColor Green
+        } else {
+            Write-Host "  Installing $Name $($remote.Version)..." -ForegroundColor Gray
+            Install-Module -Name $Name -Repository PSGallery -Scope AllUsers -Force -AllowClobber -SkipPublisherCheck
+            Write-Host "[+] Installed $Name $($remote.Version)" -ForegroundColor Green
+        }
+    } catch {
+        Write-Host "[!] $Name failed: $_" -ForegroundColor Yellow
+    }
+}
+
 # Define paths
 $documentsPath = [System.Environment]::GetFolderPath("MyDocuments")
 $codingPath = Join-Path $documentsPath "Coding\WorkspaceMeta"
@@ -214,159 +293,108 @@ Write-Host "[*] Installing prerequisites..." -ForegroundColor Cyan
         Write-Host "[+] winget already installed" -ForegroundColor Green
     }
     
-    # Install git
-    Write-Host "  Checking git..." -ForegroundColor Gray
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-        if (Get-Command winget -ErrorAction SilentlyContinue) {
-            try {
-                Write-Host "  Installing git..." -ForegroundColor Gray
-                winget install --id Git.Git -e --source winget --silent --accept-package-agreements --accept-source-agreements
-                Write-Host "[+] Installed git" -ForegroundColor Green
-                Write-Host "[!] You may need to restart your terminal for git to be available in PATH" -ForegroundColor Yellow
-            } catch {
-                Write-Host "[!] Could not install git: $_" -ForegroundColor Yellow
-                Write-Host "    Please install manually: https://git-scm.com/download/win" -ForegroundColor Gray
-            }
-        } else {
-            Write-Host "[!] Winget not available, cannot install git" -ForegroundColor Yellow
-            Write-Host "    Please install manually: https://git-scm.com/download/win" -ForegroundColor Gray
+    # Install or upgrade winget packages
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        foreach ($package in $wingetPackages) {
+            Install-OrUpdateWinget -Id $package.Id -Name $package.Name
         }
     } else {
-        Write-Host "[+] git already installed" -ForegroundColor Green
+        Write-Host "[!] winget not available, skipping: $($wingetPackages.Name -join ', ')" -ForegroundColor Yellow
     }
-    
-    # Install PSReadLine
-    Write-Host "  Checking PSReadLine..." -ForegroundColor Gray
-    if (-not (Get-Module -ListAvailable PSReadLine)) {
-        try {
-            Install-Module -Name PSReadLine -Force -SkipPublisherCheck -Scope CurrentUser
-            Write-Host "[+] Installed PSReadLine" -ForegroundColor Green
-        } catch {
-            Write-Host "[!] Could not install PSReadLine: $_" -ForegroundColor Yellow
-        }
-    } else {
-        Write-Host "[+] PSReadLine already installed" -ForegroundColor Green
+
+    # Install or update PowerShell Gallery modules
+    try {
+        Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
+    } catch {
+        Write-Host "[!] Could not prepare the NuGet provider: $_" -ForegroundColor Yellow
     }
-    
-    # Install Terminal-Icons
-    Write-Host "  Checking Terminal-Icons..." -ForegroundColor Gray
-    if (-not (Get-Module -ListAvailable Terminal-Icons)) {
-        try {
-            $scope = if ($isAdmin) { "AllUsers" } else { "CurrentUser" }
-            Install-Module -Name Terminal-Icons -Force -Scope $scope
-            Write-Host "[+] Installed Terminal-Icons ($scope scope)" -ForegroundColor Green
-        } catch {
-            Write-Host "[!] Could not install Terminal-Icons: $_" -ForegroundColor Yellow
-        }
-    } else {
-        Write-Host "[+] Terminal-Icons already installed" -ForegroundColor Green
+    foreach ($moduleName in $psGalleryModules) {
+        Install-OrUpdateModule -Name $moduleName
     }
-    
-    # Install Oh My Posh
-    Write-Host "  Checking Oh My Posh..." -ForegroundColor Gray
-    if (-not (Get-Command oh-my-posh -ErrorAction SilentlyContinue)) {
-        if (Get-Command winget -ErrorAction SilentlyContinue) {
-            try {
-                Write-Host "  Installing Oh My Posh..." -ForegroundColor Gray
-                winget install JanDeDobbeleer.OhMyPosh -s winget --silent --accept-source-agreements --accept-package-agreements
-                Write-Host "[+] Installed Oh My Posh" -ForegroundColor Green
-                Write-Host "[!] You may need to restart your terminal for Oh My Posh to be available in PATH" -ForegroundColor Yellow
-            } catch {
-                Write-Host "[!] Could not install Oh My Posh: $_" -ForegroundColor Yellow
-                Write-Host "    You can install it manually: winget install JanDeDobbeleer.OhMyPosh" -ForegroundColor Gray
-            }
-        } else {
-            Write-Host "[!] Winget not available, cannot install Oh My Posh" -ForegroundColor Yellow
-            Write-Host "    You can install it manually: winget install JanDeDobbeleer.OhMyPosh" -ForegroundColor Gray
-        }
-    } else {
-        Write-Host "[+] Oh My Posh already installed" -ForegroundColor Green
-    }
-    
-    # Install Nerd Font
-    Write-Host "  Checking JetBrains Mono Nerd Font..." -ForegroundColor Gray
-    $nerdFontInstalled = Test-Path "C:\Windows\Fonts\JetBrainsMonoNerdFont-Bold.ttf"
-    if (-not $nerdFontInstalled) {
-        if (Get-Command winget -ErrorAction SilentlyContinue) {
-            try {
-                Write-Host "  Installing JetBrains Mono Nerd Font..." -ForegroundColor Gray
-                winget install --id=DEVCOM.JetBrainsMonoNerdFont -e --source=winget --silent --accept-source-agreements --accept-package-agreements
-                Write-Host "[+] Installed JetBrains Mono Nerd Font" -ForegroundColor Green
-            } catch {
-                Write-Host "[!] Could not install Nerd Font: $_" -ForegroundColor Yellow
-                Write-Host "    You can install it manually: winget install DEVCOM.JetBrainsMonoNerdFont" -ForegroundColor Gray
-            }
-        } else {
-            Write-Host "[!] Winget not available, cannot install Nerd Font" -ForegroundColor Yellow
-            Write-Host "    You can install it manually: winget install DEVCOM.JetBrainsMonoNerdFont" -ForegroundColor Gray
-        }
-    } else {
-        Write-Host "[+] JetBrains Mono Nerd Font already installed" -ForegroundColor Green
-    }
-    
-    # Install winfetch
+
+    # Install or update winfetch
     Write-Host "  Checking winfetch..." -ForegroundColor Gray
-    if (-not (Get-Command winfetch -ErrorAction SilentlyContinue)) {
-        try {
-            Write-Host "  Installing winfetch..." -ForegroundColor Gray
-            Install-Script -Name winfetch -Force -Scope CurrentUser -ErrorAction Stop
-            Write-Host "[+] Installed winfetch" -ForegroundColor Green
-        } catch {
-            Write-Host "[!] Could not install winfetch: $_" -ForegroundColor Yellow
-            Write-Host "    You can install it manually: Install-Script -Name winfetch" -ForegroundColor Gray
+    try {
+        $localWinfetch  = Get-InstalledScript -Name winfetch -ErrorAction SilentlyContinue
+        $remoteWinfetch = Find-Script -Name winfetch -Repository PSGallery
+        if ($localWinfetch -and [version]$localWinfetch.Version -ge [version]$remoteWinfetch.Version) {
+            Write-Host "[+] winfetch $($localWinfetch.Version) is current" -ForegroundColor Green
+        } else {
+            Install-Script -Name winfetch -Repository PSGallery -Scope CurrentUser -Force
+            Write-Host "[+] Installed winfetch $($remoteWinfetch.Version)" -ForegroundColor Green
         }
-    } else {
-        Write-Host "[+] winfetch already installed" -ForegroundColor Green
+    } catch {
+        Write-Host "[!] winfetch failed: $_" -ForegroundColor Yellow
     }
 
     # Install/Update Sysinternals Suite
     Write-Host "  Checking Sysinternals Suite..." -ForegroundColor Gray
-    $sysinternalsPath = "$env:SystemRoot\System32\SysinternalsSuite"
-    $sysinternalsHashMarker = Join-Path $sysinternalsPath ".zipHash"
-    $tempSysinternalsZip = "$env:TEMP\SysinternalsSuite.zip"
+    $sysinternalsMarker = Join-Path $sysinternalsPath ".etag"
+    $tempSysinternalsZip = Join-Path $env:TEMP "SysinternalsSuite.zip"
     try {
-        Invoke-WebRequest -Uri "https://download.sysinternals.com/files/SysinternalsSuite.zip" -OutFile $tempSysinternalsZip -ErrorAction Stop
-        $newSysinternalsHash = (Get-FileHash $tempSysinternalsZip -Algorithm SHA256).Hash
+        # The server's ETag changes with each release, so an up-to-date machine skips the download
+        $remoteEtag = [string](Invoke-WebRequest -Uri $sysinternalsUrl -Method Head).Headers['ETag']
+        $localEtag = if (Test-Path $sysinternalsMarker) { (Get-Content $sysinternalsMarker -Raw).Trim() } else { '' }
 
-        # Hash comparison against the last extracted zip stands in for a version check
-        $sysinternalsUpdateRequired = $true
-        if (Test-Path $sysinternalsHashMarker) {
-            $oldSysinternalsHash = Get-Content $sysinternalsHashMarker -ErrorAction SilentlyContinue
-            if ($oldSysinternalsHash -eq $newSysinternalsHash) {
-                $sysinternalsUpdateRequired = $false
-            }
-        }
-
-        if ($sysinternalsUpdateRequired) {
-            if (-not (Test-Path $sysinternalsPath)) {
-                New-Item -Path $sysinternalsPath -ItemType Directory -Force | Out-Null
-            }
-            Expand-Archive -Path $tempSysinternalsZip -DestinationPath $sysinternalsPath -Force
-            $newSysinternalsHash | Out-File $sysinternalsHashMarker -Force
-            Write-Host "[+] Installed/Updated Sysinternals Suite" -ForegroundColor Green
-        } else {
+        if ($remoteEtag -and $remoteEtag -eq $localEtag) {
             Write-Host "[+] Sysinternals Suite already up to date" -ForegroundColor Green
+        } else {
+            for ($attempt = 1; $attempt -le $downloadRetries; $attempt++) {
+                try {
+                    Write-Host "  Downloading Sysinternals Suite (attempt $attempt of $downloadRetries, several hundred MB)..." -ForegroundColor Gray
+                    Invoke-WebRequest -Uri $sysinternalsUrl -OutFile $tempSysinternalsZip
+                    Write-Host "  Extracting to $sysinternalsPath..." -ForegroundColor Gray
+                    New-Item -Path $sysinternalsPath -ItemType Directory -Force | Out-Null
+                    Expand-Archive -Path $tempSysinternalsZip -DestinationPath $sysinternalsPath -Force
+                    break
+                } catch {
+                    if ($attempt -eq $downloadRetries) { throw }
+                    Write-Host "[!] Attempt $attempt failed: $_" -ForegroundColor Yellow
+                    Start-Sleep -Seconds 5
+                }
+            }
+            Set-Content -Path $sysinternalsMarker -Value $remoteEtag -Force
+            Write-Host "[+] Installed/Updated Sysinternals Suite" -ForegroundColor Green
         }
 
+        # Point PATH at the current folder and drop the old System32 location
+        $oldSysinternalsPath = "$env:SystemRoot\System32\SysinternalsSuite"
         $machinePath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::Machine)
-        if ($machinePath -notlike "*$sysinternalsPath*") {
-            [Environment]::SetEnvironmentVariable("Path", "$machinePath;$sysinternalsPath", [EnvironmentVariableTarget]::Machine)
-            $env:Path = "$env:Path;$sysinternalsPath"
-            Write-Host "[+] Added $sysinternalsPath to system PATH" -ForegroundColor Green
+        $pathEntries = @($machinePath -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -notin @($oldSysinternalsPath, $sysinternalsPath) })
+        $newMachinePath = ($pathEntries + $sysinternalsPath) -join ';'
+        if ($newMachinePath -ne $machinePath) {
+            [Environment]::SetEnvironmentVariable("Path", $newMachinePath, [EnvironmentVariableTarget]::Machine)
+            Update-SessionPath
+            Write-Host "[+] Set $sysinternalsPath in system PATH" -ForegroundColor Green
         }
 
+        # Rewrite the shortcut every run so it follows the folder
         $sysinternalsShortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) "Sysinternals Suite.lnk"
-        if (-not (Test-Path $sysinternalsShortcutPath)) {
-            $wshShell = New-Object -ComObject WScript.Shell
-            $sysinternalsShortcut = $wshShell.CreateShortcut($sysinternalsShortcutPath)
-            $sysinternalsShortcut.TargetPath = $sysinternalsPath
-            $sysinternalsShortcut.Save()
-            Write-Host "[+] Created desktop shortcut to Sysinternals Suite" -ForegroundColor Green
-        }
+        $wshShell = New-Object -ComObject WScript.Shell
+        $sysinternalsShortcut = $wshShell.CreateShortcut($sysinternalsShortcutPath)
+        $sysinternalsShortcut.TargetPath = $sysinternalsPath
+        $sysinternalsShortcut.Save()
+        Write-Host "[+] Desktop shortcut points to $sysinternalsPath" -ForegroundColor Green
     } catch {
         Write-Host "[!] Could not install/update Sysinternals Suite: $_" -ForegroundColor Yellow
     } finally {
         Remove-Item $tempSysinternalsZip -ErrorAction SilentlyContinue
+    }
+
+    # Install/Update Eric Zimmerman tools
+    Write-Host "  Checking Eric Zimmerman tools..." -ForegroundColor Gray
+    try {
+        New-Item -Path $zimmermanPath -ItemType Directory -Force | Out-Null
+        $zimmermanScript = Join-Path $zimmermanPath "Get-ZimmermanTools.ps1"
+        Invoke-WebRequest -Uri $zimmermanScriptUrl -OutFile $zimmermanScript
+        # -NoUpdate: otherwise the downloader can replace itself and stop before fetching any tools
+        & $zimmermanScript -Dest $zimmermanPath -NetVersion $zimmermanNetVer -NoUpdate
+        if (-not (Get-ChildItem $zimmermanPath -Filter *.exe -Recurse | Select-Object -First 1)) {
+            throw "the downloader finished but no tools were found in $zimmermanPath"
+        }
+        Write-Host "[+] Zimmerman tools checked at $zimmermanPath (any failed downloads are listed above)" -ForegroundColor Green
+    } catch {
+        Write-Host "[!] Could not install/update Zimmerman tools: $_" -ForegroundColor Yellow
     }
 
 # Configure git identity
@@ -390,16 +418,48 @@ Write-Host "[*] Cloning repositories..." -ForegroundColor Cyan
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     Write-Host "[!] Git is not available. Cannot clone repositories." -ForegroundColor Red
     Write-Host "    Please install git and run this script again." -ForegroundColor Yellow
+    Read-Host "Press Enter to exit"
     exit 1
 }
 
+# Clone or update the VS Code workspace repo. The profile and modules repos are submodules inside it.
+Write-Host "  Syncing $metaRepo (private repo: a GitHub sign-in window may open)..." -ForegroundColor Gray
+$metaRepoUrl = "https://github.com/$GitHubUser/$metaRepo.git"
+Push-Location $codingPath
+try {
+    Invoke-Native git @('ls-remote', $metaRepoUrl, 'HEAD')
+    if (-not (Test-Path (Join-Path $codingPath '.git'))) {
+        # init + fetch, because git clone refuses a folder that already contains the two repos
+        Invoke-Native git @('init')
+        Invoke-Native git @('remote', 'add', 'origin', $metaRepoUrl)
+        Invoke-Native git @('fetch', 'origin')
+        Invoke-Native git @('checkout', '-B', $metaBranch, "origin/$metaBranch")
+    } else {
+        Invoke-Native git @('pull', '--ff-only', 'origin', $metaBranch)
+    }
+    # Only fill in missing submodules; updating existing ones would move them off their branch
+    foreach ($submodule in @($ProfileRepo, $ModulesRepo)) {
+        $submodulePath = Join-Path $codingPath $submodule
+        if (-not (Test-Path (Join-Path $submodulePath '.git'))) {
+            Invoke-Native git @('submodule', 'update', '--init', '--', $submodule)
+            Invoke-Native git @('-C', $submodulePath, 'checkout', $Branch)
+        } else {
+            Invoke-Native git @('submodule', 'init', '--', $submodule)
+        }
+    }
+    Write-Host "[+] Synced: $metaRepo" -ForegroundColor Green
+} catch {
+    Write-Host "[!] Could not sync $metaRepo, continuing with separate clones: $_" -ForegroundColor Yellow
+}
+Pop-Location
+
 # Clone PowerShell Profile
 $profileRepoUrl = "https://github.com/$GitHubUser/$ProfileRepo.git"
-if (Test-Path $mainProfileRepoPath) {
+if (Test-Path (Join-Path $mainProfileRepoPath '.git')) {
     Write-Host "  Updating PowerShell Profile..." -ForegroundColor Gray
     Push-Location $mainProfileRepoPath
     try {
-        git pull origin $Branch 2>&1 | Out-Null
+        Invoke-Native git @('pull', 'origin', $Branch)
         Write-Host "[+] Updated: $ProfileRepo" -ForegroundColor Green
     } catch {
         Write-Host "[!] Could not update $ProfileRepo`: $_" -ForegroundColor Yellow
@@ -408,10 +468,10 @@ if (Test-Path $mainProfileRepoPath) {
 } else {
     Write-Host "  Cloning PowerShell Profile..." -ForegroundColor Gray
     try {
-        git clone $profileRepoUrl $mainProfileRepoPath 2>&1 | Out-Null
+        Invoke-Native git @('clone', $profileRepoUrl, $mainProfileRepoPath)
         if ($Branch -ne "main") {
             Push-Location $mainProfileRepoPath
-            git checkout $Branch 2>&1 | Out-Null
+            Invoke-Native git @('checkout', $Branch)
             Pop-Location
         }
         Write-Host "[+] Cloned: $ProfileRepo" -ForegroundColor Green
@@ -422,11 +482,11 @@ if (Test-Path $mainProfileRepoPath) {
 
 # Clone PowerShell Modules
 $modulesRepoUrl = "https://github.com/$GitHubUser/$ModulesRepo.git"
-if (Test-Path $modulesPath) {
+if (Test-Path (Join-Path $modulesPath '.git')) {
     Write-Host "  Updating PowerShell Modules..." -ForegroundColor Gray
     Push-Location $modulesPath
     try {
-        git pull origin $Branch 2>&1 | Out-Null
+        Invoke-Native git @('pull', 'origin', $Branch)
         Write-Host "[+] Updated: $ModulesRepo" -ForegroundColor Green
     } catch {
         Write-Host "[!] Could not update $ModulesRepo`: $_" -ForegroundColor Yellow
@@ -435,15 +495,32 @@ if (Test-Path $modulesPath) {
 } else {
     Write-Host "  Cloning PowerShell Modules..." -ForegroundColor Gray
     try {
-        git clone $modulesRepoUrl $modulesPath 2>&1 | Out-Null
+        Invoke-Native git @('clone', $modulesRepoUrl, $modulesPath)
         if ($Branch -ne "main") {
             Push-Location $modulesPath
-            git checkout $Branch 2>&1 | Out-Null
+            Invoke-Native git @('checkout', $Branch)
             Pop-Location
         }
         Write-Host "[+] Cloned: $ModulesRepo" -ForegroundColor Green
     } catch {
         Write-Host "[!] Could not clone $ModulesRepo`: $_" -ForegroundColor Yellow
+    }
+}
+
+# Clone/Update IR Tools
+Write-Host "  Checking IR Tools..." -ForegroundColor Gray
+if (-not $irToolsRepo) {
+    Write-Host "[!] IR Tools skipped: `$irToolsRepo is not set yet" -ForegroundColor Yellow
+} else {
+    try {
+        if (Test-Path (Join-Path $irToolsPath '.git')) {
+            Invoke-Native git @('-C', $irToolsPath, 'pull')
+        } else {
+            Invoke-Native git @('clone', "https://github.com/$GitHubUser/$irToolsRepo.git", $irToolsPath)
+        }
+        Write-Host "[+] Synced: $irToolsRepo to $irToolsPath" -ForegroundColor Green
+    } catch {
+        Write-Host "[!] Could not sync IR Tools: $_" -ForegroundColor Yellow
     }
 }
 
