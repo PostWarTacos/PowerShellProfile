@@ -154,21 +154,12 @@ $ProgressPreference = 'SilentlyContinue'
 
 $metaRepo           = 'workspace-meta'   # VS Code workspace repo, cloned into WorkspaceMeta
 $metaBranch         = 'main'
-$downloadRetries    = 3
-$sysinternalsUrl    = 'https://download.sysinternals.com/files/SysinternalsSuite.zip'
-$sysinternalsPath   = 'C:\SysInternals'
-$zimmermanPath      = 'C:\Zimmerman'
-$zimmermanScriptUrl = 'https://raw.githubusercontent.com/EricZimmerman/Get-ZimmermanTools/master/Get-ZimmermanTools.ps1'
-$zimmermanNetVer    = 10     # 4 = .NET Framework builds, 10 = .NET 10 builds, 0 = both
-$irToolsPath        = 'C:\Tacos-IR-Tools'
-$irToolsRepo        = 'Tacos-IR-Tools'
-$irToolsBranch      = 'main'
+$irToolkitSetupUrl  = 'https://raw.githubusercontent.com/PostWarTacos/Tacos-IR-Tools/main/Setup-IRToolkit.ps1'
 
 $wingetPackages = @(
     @{ Id = 'Git.Git';                            Name = 'Git' }
     @{ Id = 'JanDeDobbeleer.OhMyPosh';            Name = 'Oh My Posh' }
     @{ Id = 'DEVCOM.JetBrainsMonoNerdFont';       Name = 'JetBrains Mono Nerd Font' }
-    @{ Id = 'Microsoft.DotNet.DesktopRuntime.10'; Name = '.NET 10 Desktop Runtime (Zimmerman tools)' }
 )
 $psGalleryModules = @('PSReadLine', 'Terminal-Icons')
 
@@ -327,74 +318,14 @@ Write-Host "[*] Installing prerequisites..." -ForegroundColor Cyan
         Write-Host "[!] winfetch failed: $_" -ForegroundColor Yellow
     }
 
-    # Install/Update Sysinternals Suite
-    Write-Host "  Checking Sysinternals Suite..." -ForegroundColor Gray
-    $sysinternalsMarker = Join-Path $sysinternalsPath ".etag"
-    $tempSysinternalsZip = Join-Path $env:TEMP "SysinternalsSuite.zip"
+    # Run the IR Toolkit setup script
+    Write-Host "  Running IR Toolkit setup..." -ForegroundColor Gray
     try {
-        # The server's ETag changes with each release, so an up-to-date machine skips the download
-        $remoteEtag = [string](Invoke-WebRequest -Uri $sysinternalsUrl -Method Head).Headers['ETag']
-        $localEtag = if (Test-Path $sysinternalsMarker) { (Get-Content $sysinternalsMarker -Raw).Trim() } else { '' }
-
-        if ($remoteEtag -and $remoteEtag -eq $localEtag) {
-            Write-Host "[+] Sysinternals Suite already up to date" -ForegroundColor Green
-        } else {
-            for ($attempt = 1; $attempt -le $downloadRetries; $attempt++) {
-                try {
-                    Write-Host "  Downloading Sysinternals Suite (attempt $attempt of $downloadRetries, several hundred MB)..." -ForegroundColor Gray
-                    Invoke-WebRequest -Uri $sysinternalsUrl -OutFile $tempSysinternalsZip
-                    Write-Host "  Extracting to $sysinternalsPath..." -ForegroundColor Gray
-                    New-Item -Path $sysinternalsPath -ItemType Directory -Force | Out-Null
-                    Expand-Archive -Path $tempSysinternalsZip -DestinationPath $sysinternalsPath -Force
-                    break
-                } catch {
-                    if ($attempt -eq $downloadRetries) { throw }
-                    Write-Host "[!] Attempt $attempt failed: $_" -ForegroundColor Yellow
-                    Start-Sleep -Seconds 5
-                }
-            }
-            Set-Content -Path $sysinternalsMarker -Value $remoteEtag -Force
-            Write-Host "[+] Installed/Updated Sysinternals Suite" -ForegroundColor Green
-        }
-
-        # Point PATH at the current folder and drop the old System32 location
-        $oldSysinternalsPath = "$env:SystemRoot\System32\SysinternalsSuite"
-        $machinePath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::Machine)
-        $pathEntries = @($machinePath -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -notin @($oldSysinternalsPath, $sysinternalsPath) })
-        $newMachinePath = ($pathEntries + $sysinternalsPath) -join ';'
-        if ($newMachinePath -ne $machinePath) {
-            [Environment]::SetEnvironmentVariable("Path", $newMachinePath, [EnvironmentVariableTarget]::Machine)
-            Update-SessionPath
-            Write-Host "[+] Set $sysinternalsPath in system PATH" -ForegroundColor Green
-        }
-
-        # Rewrite the shortcut every run so it follows the folder
-        $sysinternalsShortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) "Sysinternals Suite.lnk"
-        $wshShell = New-Object -ComObject WScript.Shell
-        $sysinternalsShortcut = $wshShell.CreateShortcut($sysinternalsShortcutPath)
-        $sysinternalsShortcut.TargetPath = $sysinternalsPath
-        $sysinternalsShortcut.Save()
-        Write-Host "[+] Desktop shortcut points to $sysinternalsPath" -ForegroundColor Green
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm $irToolkitSetupUrl | iex"
+        if ($LASTEXITCODE -ne 0) { throw "powershell.exe exit code $LASTEXITCODE" }
+        Write-Host "[+] IR Toolkit setup finished" -ForegroundColor Green
     } catch {
-        Write-Host "[!] Could not install/update Sysinternals Suite: $_" -ForegroundColor Yellow
-    } finally {
-        Remove-Item $tempSysinternalsZip -ErrorAction SilentlyContinue
-    }
-
-    # Install/Update Eric Zimmerman tools
-    Write-Host "  Checking Eric Zimmerman tools..." -ForegroundColor Gray
-    try {
-        New-Item -Path $zimmermanPath -ItemType Directory -Force | Out-Null
-        $zimmermanScript = Join-Path $zimmermanPath "Get-ZimmermanTools.ps1"
-        Invoke-WebRequest -Uri $zimmermanScriptUrl -OutFile $zimmermanScript
-        # -NoUpdate: otherwise the downloader can replace itself and stop before fetching any tools
-        & $zimmermanScript -Dest $zimmermanPath -NetVersion $zimmermanNetVer -NoUpdate
-        if (-not (Get-ChildItem $zimmermanPath -Filter *.exe -Recurse | Select-Object -First 1)) {
-            throw "the downloader finished but no tools were found in $zimmermanPath"
-        }
-        Write-Host "[+] Zimmerman tools checked at $zimmermanPath (any failed downloads are listed above)" -ForegroundColor Green
-    } catch {
-        Write-Host "[!] Could not install/update Zimmerman tools: $_" -ForegroundColor Yellow
+        Write-Host "[!] IR Toolkit setup failed: $_" -ForegroundColor Yellow
     }
 
 # Configure git identity
@@ -504,23 +435,6 @@ if (Test-Path (Join-Path $modulesPath '.git')) {
         Write-Host "[+] Cloned: $ModulesRepo" -ForegroundColor Green
     } catch {
         Write-Host "[!] Could not clone $ModulesRepo`: $_" -ForegroundColor Yellow
-    }
-}
-
-# Clone/Update IR Tools
-Write-Host "  Checking IR Tools..." -ForegroundColor Gray
-if (-not $irToolsRepo) {
-    Write-Host "[!] IR Tools skipped: `$irToolsRepo is not set yet" -ForegroundColor Yellow
-} else {
-    try {
-        if (Test-Path (Join-Path $irToolsPath '.git')) {
-            Invoke-Native git @('-C', $irToolsPath, 'pull')
-        } else {
-            Invoke-Native git @('clone', "https://github.com/$GitHubUser/$irToolsRepo.git", $irToolsPath)
-        }
-        Write-Host "[+] Synced: $irToolsRepo to $irToolsPath" -ForegroundColor Green
-    } catch {
-        Write-Host "[!] Could not sync IR Tools: $_" -ForegroundColor Yellow
     }
 }
 
