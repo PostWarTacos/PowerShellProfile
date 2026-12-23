@@ -199,7 +199,7 @@ If you fork this repository for your own use, update these hardcoded values befo
 | `Install-PowerShellSetup.ps1` param block | `$GitHubUser` (default `PostWarTacos`) | GitHub account the repos are cloned from; also used as `git config --global user.name` |
 | `Install-PowerShellSetup.ps1` param block | `$GitUserEmail` (default `postwartacos@gmail.com`) | Value for `git config --global user.email` |
 | `PowerShellProfile.ps1` `#region Fork Configuration` (top of file) | `$repoOwner` (default `PostWarTacos`) | GitHub account the profile pulls theme/config/module updates from at runtime |
-| `PowerShellProfile.ps1` `#region Fork Configuration` (top of file) | `$userProfileOverrideName` / `$userProfileOverridePath` | Only needed if your on-disk profile path differs from `$env:UserProfile` (e.g. OneDrive-redirected profiles); leave blank otherwise |
+| `PowerShellProfile.ps1` | Profile paths | Derived from the profile's location; workspace paths follow the profile repository |
 
 See the [Powershell-Modules README](https://github.com/PostWarTacos/Powershell-Modules) for module-specific values (e.g. `AdminTools` default domain/username) that also need updating.
 
