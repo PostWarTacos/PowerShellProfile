@@ -9,6 +9,7 @@
     - Custom PowerShell profile
     - Custom PowerShell modules
     - Prerequisites (winget, git, Oh My Posh, Terminal-Icons, PSReadLine)
+    - Windows Terminal settings (imported from WindowsTerminalSettings.json in the profile repo)
 
     The git identity (user.name and user.email) is not hardcoded. The script prompts
     for both unless they are supplied as parameters.
@@ -495,27 +496,38 @@ if ($currentPSModulePath -notlike "*$modulesPath*") {
     Write-Host "[+] $modulesPath already in PSModulePath" -ForegroundColor Green
 }
 
-# Clear existing profiles for clean slate
+# Clean up existing profiles (backed up first). Files that already load this repo's profile are left alone.
 Write-Host
-Write-Host "[*] Clearing existing profiles..." -ForegroundColor Cyan
-$psProfileTargetsToClear = @($PROFILE.AllUsersAllHosts, $PROFILE.AllUsersCurrentHost, $PROFILE.CurrentUserAllHosts, $PROFILE.CurrentUserCurrentHost)
+Write-Host "[*] Cleaning existing profiles..." -ForegroundColor Cyan
+$profileScriptPath = Join-Path $mainProfileRepoPath 'PowerShellProfile.ps1'
+$psProfileTargetsToClear = @(
+    $PROFILE.AllUsersAllHosts, $PROFILE.AllUsersCurrentHost,
+    $PROFILE.CurrentUserAllHosts, $PROFILE.CurrentUserCurrentHost,
+    (Join-Path $documentsPath 'WindowsPowerShell\profile.ps1'),
+    (Join-Path $documentsPath 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'),
+    (Join-Path $documentsPath 'PowerShell\profile.ps1'),
+    (Join-Path $documentsPath 'PowerShell\Microsoft.PowerShell_profile.ps1')
+) | Select-Object -Unique
+
+$profileBackupDir = Join-Path $documentsPath "Coding\ProfileBackups\$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 foreach ($psTargetToClear in $psProfileTargetsToClear) {
-    if (Test-Path $psTargetToClear) {
+    if (-not (Test-Path $psTargetToClear)) { continue }
+    try {
+        $existingContent = Get-Content -Path $psTargetToClear -Raw -ErrorAction SilentlyContinue
+        if ([string]::IsNullOrWhiteSpace($existingContent)) { continue }
+        if ($existingContent -match [regex]::Escape($profileScriptPath)) { continue }
+
+        New-Item -Path $profileBackupDir -ItemType Directory -Force | Out-Null
+        $backupName = ($psTargetToClear -replace '[:\\]', '_')
+        Copy-Item -Path $psTargetToClear -Destination (Join-Path $profileBackupDir $backupName) -Force
         Set-Content -Path $psTargetToClear -Value "" -Force
-        Write-Host "[+] Cleared: $psTargetToClear" -ForegroundColor Green
+        Write-Host "[+] Backed up and cleared: $psTargetToClear" -ForegroundColor Green
+    } catch {
+        Write-Host "[!] Could not clear $psTargetToClear`: $_" -ForegroundColor Yellow
     }
 }
-
-# Also clear PowerShell 5.1 profiles
-$ps51Profiles = @(
-    "$HOME\Documents\WindowsPowerShell\profile.ps1",
-    "$HOME\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1"
-)
-foreach ($ps51ProfilePath in $ps51Profiles) {
-    if (Test-Path $ps51ProfilePath) {
-        Set-Content -Path $ps51ProfilePath -Value "" -Force
-        Write-Host "[+] Cleared PS 5.1: $ps51ProfilePath" -ForegroundColor Green
-    }
+if (Test-Path $profileBackupDir) {
+    Write-Host "  Backups: $profileBackupDir" -ForegroundColor Gray
 }
 
 # Configure PowerShell Profile
@@ -541,6 +553,46 @@ foreach ($psTarget in $psProfileTargetsToConfigure) {
     } catch {
         Write-Host "[!] Could not configure profile at $psTarget`: $_" -ForegroundColor Yellow
     }
+}
+
+# Import Windows Terminal settings from the cloned profile repo (no network dependency)
+Write-Host
+Write-Host "[*] Importing Windows Terminal settings..." -ForegroundColor Cyan
+$wtSource = Join-Path $mainProfileRepoPath 'WindowsTerminalSettings.json'
+$wtTargetDirs = @(
+    "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState",
+    "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState",
+    "$env:LOCALAPPDATA\Microsoft\Windows Terminal"
+)
+if (Test-Path $wtSource) {
+    $wtImported = $false
+    foreach ($wtDir in $wtTargetDirs) {
+        # Skip Terminal builds that are not installed
+        $wtRoot = if ($wtDir -like '*\Packages\*') { Split-Path $wtDir -Parent } else { $wtDir }
+        if (-not (Test-Path $wtRoot)) { continue }
+        try {
+            New-Item -Path $wtDir -ItemType Directory -Force | Out-Null
+            $wtDest = Join-Path $wtDir 'settings.json'
+            if (Test-Path $wtDest) {
+                if ((Get-FileHash $wtDest).Hash -eq (Get-FileHash $wtSource).Hash) {
+                    Write-Host "[+] Already current: $wtDest" -ForegroundColor Green
+                    $wtImported = $true
+                    continue
+                }
+                Copy-Item -Path $wtDest -Destination "$wtDest.bak-$(Get-Date -Format 'yyyyMMddHHmmss')" -Force
+            }
+            Copy-Item -Path $wtSource -Destination $wtDest -Force
+            Write-Host "[+] Imported Windows Terminal settings to: $wtDest" -ForegroundColor Green
+            $wtImported = $true
+        } catch {
+            Write-Host "[!] Could not import Windows Terminal settings to $wtDir`: $_" -ForegroundColor Yellow
+        }
+    }
+    if (-not $wtImported) {
+        Write-Host "[!] Windows Terminal not found; settings not imported" -ForegroundColor Yellow
+    }
+} else {
+    Write-Host "[!] Not found: $wtSource" -ForegroundColor Yellow
 }
 
 # Summary
