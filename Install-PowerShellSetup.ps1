@@ -33,6 +33,11 @@
 .PARAMETER Branch
     Branch to check out for the profile and modules repositories (default: main)
 
+.PARAMETER CodingRoot
+    Folder that holds the WorkspaceMeta checkout (default: <Documents>\Coding, where Documents follows
+    OneDrive redirection when it is enabled). Use a local path such as C:\Coding to keep git
+    repositories out of OneDrive.
+
 .PARAMETER TempScriptPath
     Internal use. Path of the temporary script copy created during elevation, removed on completion.
 
@@ -41,6 +46,9 @@
 
 .EXAMPLE
     .\Install-PowerShellSetup.ps1 -GitUserName "Jane Doe" -GitUserEmail "jane@example.com"
+
+.EXAMPLE
+    .\Install-PowerShellSetup.ps1 -CodingRoot C:\Coding
 
 .NOTES
     Author: PostWarTacos
@@ -67,6 +75,9 @@ param(
     
     [Parameter()]
     [string]$Branch = "main",
+
+    [Parameter()]
+    [string]$CodingRoot = "",
       
     [Parameter()]
     [string]$TempScriptPath = ""
@@ -132,6 +143,9 @@ if (-not $isAdmin) {
     }
     if ($PSBoundParameters.ContainsKey('Branch')) {
         $arguments += "-Branch", "`"$Branch`""
+    }
+    if ($PSBoundParameters.ContainsKey('CodingRoot')) {
+        $arguments += "-CodingRoot", "`"$CodingRoot`""
     }
     
     # Determine which PowerShell to use
@@ -243,14 +257,28 @@ function Install-OrUpdateModule {
     }
 }
 
-# Define paths
+# Define paths. GetFolderPath returns the OneDrive path when Documents is redirected and the local path otherwise,
+# so the default works in both cases. The profile derives its own paths from its location ($PSScriptRoot).
 $documentsPath = [System.Environment]::GetFolderPath("MyDocuments")
-$codingPath = Join-Path $documentsPath "Coding\WorkspaceMeta"
+if ([string]::IsNullOrWhiteSpace($CodingRoot)) {
+    $CodingRoot = Join-Path $documentsPath "Coding"
+}
+$codingPath = Join-Path $CodingRoot "WorkspaceMeta"
 $mainProfileRepoPath = Join-Path $codingPath $ProfileRepo
 $modulesPath = Join-Path $codingPath $ModulesRepo
 $psProfileTargetsToConfigure = @(
     $PROFILE.CurrentUserAllHosts
 )
+
+# Git repositories inside OneDrive-synced folders can be corrupted by the sync client
+$oneDriveRoots = @($env:OneDrive, $env:OneDriveCommercial, $env:OneDriveConsumer) | Where-Object { $_ } | Select-Object -Unique
+foreach ($oneDriveRoot in $oneDriveRoots) {
+    if ($CodingRoot.StartsWith($oneDriveRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Host "[!] $CodingRoot is inside OneDrive. Git repositories in synced folders can be corrupted." -ForegroundColor Yellow
+        Write-Host "    Re-run with -CodingRoot C:\Coding (or another local path) to keep them out of OneDrive." -ForegroundColor Yellow
+        break
+    }
+}
 
 # Verify GitHub connectivity
 Write-Host
@@ -509,7 +537,7 @@ $psProfileTargetsToClear = @(
     (Join-Path $documentsPath 'PowerShell\Microsoft.PowerShell_profile.ps1')
 ) | Select-Object -Unique
 
-$profileBackupDir = Join-Path $documentsPath "Coding\ProfileBackups\$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+$profileBackupDir = Join-Path $CodingRoot "ProfileBackups\$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 foreach ($psTargetToClear in $psProfileTargetsToClear) {
     if (-not (Test-Path $psTargetToClear)) { continue }
     try {
