@@ -14,12 +14,17 @@ $script:workspaceMetaProfileLoaded = $true
 # GitHub account that hosts the profile/theme/module downloads used throughout this script
 $repoOwner = "PostWarTacos"
 
-# Only needed if your on-disk profile folder differs from $env:UserProfile (e.g. OneDrive-redirected profiles).
-# Leave $userProfileOverrideName empty to always use the default Windows user profile path.
-$userProfileOverrideName = ""
-$userProfileOverridePath = ""
-
 #endregion
+
+$profileRepoRoot = $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($profileRepoRoot)) { $profileRepoRoot = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Coding\WorkspaceMeta\PowerShellProfile' }
+$workspaceRoot = Split-Path $profileRepoRoot -Parent
+$codingRoot = Split-Path $workspaceRoot -Parent
+$user = [System.Environment]::GetFolderPath('UserProfile')
+$moduleClonePath = Join-Path $workspaceRoot 'Powershell-Modules'
+$ompConfigPath = Join-Path $profileRepoRoot 'OhMyPoshTheme.json'
+$repoWinfetchConfigPath = Join-Path $profileRepoRoot 'WinFetchConfig.ps1'
+$transcriptDir = Join-Path $codingRoot 'PowerShell-Transcripts'
 
 #region TEMP Profile Timing Instrumentation (remove when done diagnosing load performance)
 
@@ -82,22 +87,6 @@ try {
 
 #endregion
 Write-ProfileCheckpoint 'Internet Connectivity Check'
-
-#region Create Coding Directory
-
-If ( $userProfileOverrideName -and ( $(whoami) -match $userProfileOverrideName ) ){
-    $user = $userProfileOverridePath
-} 
-Else {
-    $user = [System.Environment]::GetFolderPath("UserProfile")
-}
-
-If ( -not ( Test-Path "$user\Documents\Coding" )){
-    mkdir "$user\Documents\Coding"
-}
-
-#endregion
-Write-ProfileCheckpoint 'Create Coding Directory'
 
 #region Install/Update Winget
 
@@ -182,7 +171,6 @@ Write-ProfileCheckpoint 'Install/Update winfetch'
 #region PowerShell Modules Auto Git Sync
 
 $repoURL = "https://github.com/$repoOwner/Powershell-Modules.git"
-$moduleClonePath = "$user\Documents\Coding\WorkspaceMeta\Powershell-Modules"
 
 function Sync-GitModules {
     param($moduleClonePath, $repoURL, $hasInternet)
@@ -236,93 +224,7 @@ Start-Job -ScriptBlock ${function:Sync-GitModules} -ArgumentList $moduleClonePat
 #endregion
 Write-ProfileCheckpoint 'PowerShell Modules Auto Git Sync'
 
-#region Install/Update Sysinternals Suite
-
-function Sync-Sysinternals {
-    param($hasInternet, $isAdmin)
-
-    # Extracting to System32 and editing the machine PATH both require elevation
-    if (-not $hasInternet -or -not $isAdmin) {
-        return
-    }
-
-    $sysinternalsPath = "$env:SystemRoot\System32\SysinternalsSuite"
-    $hashMarkerPath = Join-Path $sysinternalsPath ".zipHash"
-    $tempZipPath = "$env:TEMP\SysinternalsSuite.zip"
-
-    try {
-        Invoke-WebRequest -Uri "https://download.sysinternals.com/files/SysinternalsSuite.zip" -OutFile $tempZipPath -ErrorAction Stop
-        $newHash = (Get-FileHash $tempZipPath -Algorithm SHA256).Hash
-
-        # Hash comparison against the last extracted zip stands in for a version check
-        $updateRequired = $true
-        if (Test-Path $hashMarkerPath) {
-            $oldHash = Get-Content $hashMarkerPath -ErrorAction SilentlyContinue
-            if ($oldHash -eq $newHash) {
-                $updateRequired = $false
-            }
-        }
-
-        if ($updateRequired) {
-            if (-not (Test-Path $sysinternalsPath)) {
-                New-Item -Path $sysinternalsPath -ItemType Directory -Force | Out-Null
-            }
-            Expand-Archive -Path $tempZipPath -DestinationPath $sysinternalsPath -Force
-            $newHash | Out-File $hashMarkerPath -Force
-        }
-
-        $machinePath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::Machine)
-        if ($machinePath -notlike "*$sysinternalsPath*") {
-            [Environment]::SetEnvironmentVariable("Path", "$machinePath;$sysinternalsPath", [EnvironmentVariableTarget]::Machine)
-            $env:Path = "$env:Path;$sysinternalsPath"
-        }
-
-        $shortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) "Sysinternals Suite.lnk"
-        if (-not (Test-Path $shortcutPath)) {
-            $wshShell = New-Object -ComObject WScript.Shell
-            $shortcut = $wshShell.CreateShortcut($shortcutPath)
-            $shortcut.TargetPath = $sysinternalsPath
-            $shortcut.Save()
-        }
-    } catch {
-        # Silent fail - not critical
-    } finally {
-        Remove-Item $tempZipPath -ErrorAction SilentlyContinue
-    }
-}
-
-# Sync Sysinternals Suite in background (non-blocking)
-Start-Job -ScriptBlock ${function:Sync-Sysinternals} -ArgumentList $hasInternet, $isAdmin | Out-Null
-
-#endregion
-Write-ProfileCheckpoint 'Install/Update Sysinternals Suite'
-
 #region Custom Functions
-
-# Profile Management
-function Update-Profile {
-    try {
-        $profileUrl = "https://raw.githubusercontent.com/$repoOwner/PowerShellProfile/refs/heads/main/PowerShellProfile.ps1"
-        $currentProfilePath = "$user\Documents\Coding\WorkspaceMeta\PowerShellProfile\PowerShellProfile.ps1"
-        
-        Write-Host "Checking for profile updates..." -ForegroundColor Cyan
-        
-        $oldhash = Get-FileHash $currentProfilePath -ErrorAction Stop
-        Invoke-RestMethod $profileUrl -OutFile "$env:temp\PowerShellProfile.ps1"
-        $newhash = Get-FileHash "$env:temp\PowerShellProfile.ps1"
-        
-        if ($newhash.Hash -ne $oldhash.Hash) {
-            Copy-Item -Path "$env:temp\PowerShellProfile.ps1" -Destination $currentProfilePath -Force
-            Write-Host "Profile has been updated. Please restart your shell to reflect changes" -ForegroundColor Magenta
-        } else {
-            Write-Host "Profile is up to date." -ForegroundColor Green
-        }
-    } catch {
-        Write-Error "Unable to check for profile updates: $_"
-    } finally {
-        Remove-Item "$env:temp\PowerShellProfile.ps1" -ErrorAction SilentlyContinue
-    }
-}
 
 # Lazy-load Terminal-Icons wrapper functions (aliases ls, gci, dir automatically use Get-ChildItem)
 # Set alias for grep to findstr for Windows users
@@ -436,7 +338,6 @@ if (( Get-CimInstance -ClassName Win32_OperatingSystem ).ProductType -eq 1 ) {
 
         # oh-my-posh - loads in Windows Terminal, console host, and ISE
         If ( Get-Command oh-my-posh -ErrorAction SilentlyContinue ){
-            $ompConfigPath = "$user\Documents\Coding\WorkspaceMeta\PowerShellProfile\OhMyPoshTheme.json"
             if ( -not ( Test-Path $ompConfigPath ) -and $hasInternet) {
                 Invoke-WebRequest "https://raw.githubusercontent.com/$repoOwner/PowerShellProfile/refs/heads/main/OhMyPoshTheme.json"`
                     -OutFile $ompConfigPath
@@ -457,52 +358,11 @@ if (( Get-CimInstance -ClassName Win32_OperatingSystem ).ProductType -eq 1 ) {
         }
     }
 
-    # Windows Terminal specific extras (settings sync, winfetch) - only in modern terminals
+    # Windows Terminal specific extras (winfetch) - only in modern terminals
     if ( $env:WT_SESSION ) {
 
-        # Windows Terminal Settings - Check daily for updates using hash comparison
-        if ($hasInternet) {
-            $wtSettingsPath = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"
-            $lastWTCheckFile = "$env:TEMP\.lastwtcheck"
-            $shouldCheck = $true
-            
-            if (Test-Path $lastWTCheckFile) {
-                $lastTimestamp = Get-Content $lastWTCheckFile -ErrorAction SilentlyContinue
-                if ($lastTimestamp) {
-                    try {
-                        $lastCheck = [DateTime]::ParseExact($lastTimestamp, "yyyyMMddHHmmss", $null)
-                        $daysSinceLastCheck = ((Get-Date) - $lastCheck).TotalDays
-                        if ($daysSinceLastCheck -lt 1) {
-                            $shouldCheck = $false
-                        }
-                    } catch {
-                        # Invalid timestamp, allow check
-                    }
-                }
-            }
-            
-            if ($shouldCheck) {
-                try {
-                    $localHash = Get-FileHash $wtSettingsPath -ErrorAction Stop
-                    Invoke-WebRequest "https://raw.githubusercontent.com/$repoOwner/PowerShellProfile/refs/heads/main/WindowsTerminalSettings.json"`
-                        -OutFile "$env:TEMP\WindowsTerminalSettings.json" -ErrorAction Stop
-                    $remoteHash = Get-FileHash "$env:TEMP\WindowsTerminalSettings.json"
-                    
-                    if ($localHash.Hash -ne $remoteHash.Hash) {
-                        Copy-Item "$env:TEMP\WindowsTerminalSettings.json" -Destination $wtSettingsPath -Force
-                    }
-                    
-                    Remove-Item "$env:TEMP\WindowsTerminalSettings.json" -ErrorAction SilentlyContinue
-                    (Get-Date -Format "yyyyMMddHHmmss") | Out-File $lastWTCheckFile -Force
-                } catch {
-                    # Silently fail if file is locked or network error - will retry next time
-                }
-            }
-        }
-        
         # WinFetch - Only show once every 3 hours, except in VS Code terminals
         if ($env:TERM_PROGRAM -ne 'vscode' -and (Get-Command winfetch -ErrorAction SilentlyContinue)) {
-            $repoWinfetchConfigPath = "$user\Documents\Coding\WorkspaceMeta\PowerShellProfile\WinFetchConfig.ps1"
             $userWinfetchConfigDir = "$user\.config\winfetch"
             $userWinfetchConfigPath = Join-Path $userWinfetchConfigDir "Config.ps1"
             $activeWinfetchConfigPath = $repoWinfetchConfigPath
@@ -668,7 +528,6 @@ set-location $sessionHome
 #region Transcript
 
 if ($env:TERM_PROGRAM -ne 'vscode') {
-    $transcriptDir = "$user\Documents\Coding\PowerShell-Transcripts"
     If ( -not ( Test-Path $transcriptDir )){
         mkdir $transcriptDir | Out-Null
     }
